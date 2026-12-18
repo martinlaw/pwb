@@ -23,6 +23,18 @@ library(forcats)
 library(flextable)
 library(gsDesign)
 library(here)
+library(remotes)
+remotes::install_github("mjg211/singlearm")
+remotes::install_github("martinlaw/Lmisc")
+library(singlearm)
+library(Lmisc)
+library(clinfun)
+library(kableExtra)
+
+customCeiling <- function(x, Decimals=1) {# Take ceiling, but to specified decimal place
+  x2<-x*10^Decimals
+  ceiling(x2)/10^Decimals
+}
 ```
 
 ```{r}
@@ -41,56 +53,157 @@ p1 <- 0.30
 
 Simulation study examines RDs of $\delta=\{0.10, 0.14, 0.18\}$. Generate the data by
 
- - fixing $\theta_0=0.16$ and varying $\theta_1$, i.e. $\theta_1=\{0.26, 0.30, 0.34\}$.
- - varying $\theta_0$ and $\theta_1$ around their observed values:  $\{\theta_0, \theta_1\} = \{0.18, 0.28\}$ and $\{\theta_0, \theta_1\} = \{0.14, 0.32\}$.
+ - fixing $\theta_P=0.16$ and varying $\theta_T$, i.e. $\theta_T=\{0.26, 0.30, 0.34\}$.
+ - fixing $\delta=0.14$ and varying $\theta_P$ and $\theta_T$:  $\{\theta_P, \theta_T\} = \{0.18, 0.32\}$ and $\{\theta_P, \theta_T\} = \{0.14, 0.28\}$.
 
 ```{r}
-theta0.vec <- c(0.16, 0.16, 0.16, 0.18, 0.14)
-theta1.vec <- c(0.26, 0.30, 0.34, 0.28, 0.32)
-iw.results <- vector("list", length(theta1.vec))
-mc.error <- numeric(length(theta1.vec))
+thetaP.vec <- c(0.16, 0.16, 0.16, 0.18, 0.14)
+thetaT.vec <- c(0.26, 0.30, 0.34, 0.32, 0.28)
+thetaRD <- thetaT.vec-thetaP.vec
+iw.results <- vector("list", length(thetaT.vec))
+mc.error <- numeric(length(thetaT.vec))
 
-for(i in 1:length(theta1.vec)){
-  one.result <- pwb2stage(N=400, theta0=theta0.vec[i], theta1=theta1.vec[i], nsims=nsims.global)
+for(i in 1:length(thetaT.vec)){
+  one.result <- pwb2stage(N=400, theta0=thetaP.vec[i], theta1=thetaT.vec[i], nsims=nsims.global)
   iw.results[[i]] <- one.result$ests
   mc.error[i] <- one.result$mc.error.bias
 }
 iw.results <- do.call(rbind, iw.results)
 ```
 
+```{r point estimation results, eval=FALSE}
+# NOTE: Differences to the point estimation paper results are primarily due to the different information fraction (0.795 instead of 0.5 here)
+mle.010 <- c(0.188, 0.087, 0.103, NA)
+mle.014 <- c(0.197, 0.113, 0.144, NA)
+mle.018 <- c(0.212, 0.132, 0.184, NA)
+mle <- c(mle.010, mle.014, mle.018)
+theta <- rep(c(0.1, 0.14, 0.18), each=4)
+PE.bias <- mle-theta
+pe.results <- data.frame(type=c("Conditional (early stopped)", "Conditional (Continued)", "Unconditional (all)", "Precision-weighted (all)"),
+                         PE.mle=c(mle.010, mle.014, mle.018),
+                         theta=theta,
+                         PE.bias100=PE.bias*100)
+joined.results <- merge(iw.results, pe.results, all=T)
+joined.results$type <- factor(joined.results$type, levels=c("Conditional (early stopped)", "Conditional (Continued)", "Unconditional (all)", "Precision-weighted (all)"))
+dput(names(joined.results))
+joined.results <- joined.results[order(joined.results$theta, joined.results$theta0, joined.results$type), c("type", "theta", "bias.100", "PE.bias100", "theta0", "theta1", "Bias.in.RD", "mc.error.bias", "sim", "PE.mle")]
+joined.results$bias.100 <- round(joined.results$bias.100, 2)
+joined.results
+```
+
+
 
 ```{r}
+
 iw.results.tab <- iw.results
 iw.results.tab$Bias.in.RD <- round(iw.results.tab$Bias.in.RD, 4)
-iw.results.tab$bias.100 <- round(iw.results.tab$bias.100, 2)
+iw.results.tab$bias.100 <- round(iw.results.tab$bias.100, 3)
+iw.results.tab$mc.error.bias.100 <- iw.results.tab$mc.error.bias*100
+maxMCSE.100 <- max(iw.results.tab$mc.error.bias.100)
+iw.results.tab$mc.error.bias.100 <- round(iw.results.tab$mc.error.bias.100, 3)
 iw.results.tab$mc.error.bias <- round(iw.results.tab$mc.error.bias, 4) 
-names(iw.results.tab) <- c("type", "ntrials", "theta0", "theta1", "theta", "Bias", 
-"Bias*100", "MCSE.bias")
+names(iw.results.tab) <- c("type", "ntrials", "thetaP", "thetaT", "delta", "Bias", 
+"Bias*100", "MCSE.bias", "MCSE.bias*100")
 tab <- autofit(flextable(iw.results.tab))
 tab <- hline(tab, i=c(4, 8, 12, 16))
 tab <- bg(tab, i=c(3:4, 7:8, 11:12, 15:16, 19:20), j=c(1,7), bg="grey90")
 tab
 save_as_html(tab, path=here("vignettes", "figures","2-stage-RD.html"))
+
+iw.results.print <- iw.results.tab[, c("type", "ntrials", "Bias*100")]
+iw.results.print$ntrials[iw.results.print$ntrials==nsims.global] <- NA
+iw.results.print$ntrials <- ifelse(test=is.na(iw.results.print$ntrials),
+                                   yes="---",
+                                   no=formatC(iw.results.print$ntrials[!is.na(iw.results.print$ntrials)], format="d", big.mark=","))
+
+
+iw.results.kbl <- kbl(iw.results.print,
+                   format="latex",
+                   align="lrr",
+                   caption=sprintf("Bias and precision-weighted bias for group sequential design. Bias multiplied by 100. MCSE of bias $\\leq$%s throughout (on bias scale). Note: $\\theta_{\\mathrm{RD}} = \\theta_{\\mathrm{T}} - \\theta_{\\mathrm{P}}$",
+                                   customCeiling(maxMCSE.100, 2)),
+                   booktabs = TRUE,
+                   row.names = FALSE,
+                   col.names = c(" ", "Trials", "Bias"),
+                   label="gsd",
+                   escape=FALSE,
+                   linesep="")
+
+row.start <- seq(from=1, by=4, length.out=length(thetaP.vec))
+row.end <- row.start+3
+
+multicol.headers <- sprintf("$\\\\theta_{\\\\mathrm{RD}} = %s$, $\\\\theta_{\\\\mathrm{P}} = %s$",
+                            dp(thetaRD),
+                            dp(thetaP.vec))
+
+for(i in 1:length(thetaP.vec)){
+  iw.results.kbl <- pack_rows(iw.results.kbl,
+                              group_label=multicol.headers[i],
+                              start_row = row.start[i],
+                              end_row = row.end[i],
+                              escape = FALSE, bold = FALSE,
+                              latex_gap_space = "0.6em")
+}
+save_kable(iw.results.kbl, file=here("latex_output", "gsd_tab.tex"))
+  
 ```
 
+
+
+
 ```{r 2-stage-RD, fig.dim=c(7,5)}
-iw.results$sim <- factor(rep(LETTERS[1:length(theta0.vec)], each=4))
-iw.results.sub <- iw.results[iw.results$type %in% c("All (unweighted)", "All (precision-weighted)"), ]
+iw.results$sim <- factor(rep(LETTERS[1:length(thetaP.vec)], each=4))
+
+iw.results.sub <- iw.results[iw.results$type %in% c("Unconditional (all)", "Precision-weighted (all)"), ]
+iw.results.sub$type <- factor(iw.results.sub$type, levels=c("Unconditional (all)", "Precision-weighted (all)"))
+iw.results.sub$MCupper <- iw.results.sub$bias.100+100*iw.results.sub$mc.error.bias
+iw.results.sub$MClower <- iw.results.sub$bias.100-100*iw.results.sub$mc.error.bias
+iw.results.sub
+
 iw.plot <- ggplot(data=iw.results.sub, mapping=aes(x=sim, y=bias.100, fill=type))+
   geom_bar(position = "dodge", stat="identity")+
   labs(x="Scenario",
-       y="100*Bias (estimate - true RD)",
+       y="Bias*100",
        title="Bias in two-arm two-stage design")+
   geom_hline(aes(yintercept=0), col="grey", linetype="dashed")+
-  ylim(max(abs(iw.results.sub$bias.100)) * c(-1.1, 1.1) )+
-  scale_x_discrete(labels=c(expression(paste(theta[0], "=0.16, ", theta[1], "=0.26")),
-                            expression(paste(theta[0], "=0.16, ", theta[1], "=0.30")),
-                            expression(paste(theta[0], "=0.16, ", theta[1], "=0.34")),
-                            expression(paste(theta[0], "=0.18, ", theta[1], "=0.28")),
-                            expression(paste(theta[0], "=0.14, ", theta[1], "=0.32"))
+  ylim(range(iw.results.sub$bias.100) + c(-0.1, 0.1))+
+  scale_x_discrete(labels=c(as.expression(bquote(theta[RD]~"="~.(dp(thetaRD[1]))~", "~theta[P]~"="~.(dp(thetaP.vec[1])))),
+                            as.expression(bquote(theta[RD]~"="~.(dp(thetaRD[2]))~", "~theta[P]~"="~.(dp(thetaP.vec[2])))),
+                            as.expression(bquote(theta[RD]~"="~.(dp(thetaRD[3]))~", "~theta[P]~"="~.(dp(thetaP.vec[3])))),
+                            as.expression(bquote(theta[RD]~"="~.(dp(thetaRD[4]))~", "~theta[P]~"="~.(dp(thetaP.vec[4])))),
+                            as.expression(bquote(theta[RD]~"="~.(dp(thetaRD[5]))~", "~theta[P]~"="~.(dp(thetaP.vec[5]))))
                             ))+
  theme(legend.position="bottom")
+
+built_plot <- ggplot_build(iw.plot)
+x.coords <- built_plot$data[[1]]$x
+iw.plot <- iw.plot + geom_errorbar(aes(x=x.coords, ymin=MClower, ymax=MCupper), width = 0.2)
 iw.plot
-#ggsave(file.path("vignettes", "figures","2-stage-RD.png"), plot = iw.plot, device = "png", width=7, height = 5)
+ggsave(file.path("figures","2-stage-RD_1.png"), plot = iw.plot, device = "png", width=8, height = 6)
+```
+
+
+```{r W vs Y correlation, eval=FALSE}
+corr <- one.result$results
+corr$w <- 1/(corr$SE)^2
+plot(x=corr$RD, y=corr$w) # RD vs weight
+points(corr$RD[corr$early.stop], corr$w[corr$early.stop], col=2, pch=20)
+points(corr$RD[!corr$early.stop], corr$w[!corr$early.stop], col=3, pch=20)
+
+plotCor <- function(df){
+  correl <- cor(df$RD, df$w)
+  a <- mean(df$w) - correl*mean(df$RD)
+  lines(x=df$RD, y=a+correl*df$RD, lwd=3)
+}
+plotCor(corr[corr$early.stop,])
+plotCor(corr[!corr$early.stop,])
+
+corr$theta.hat.wtd <- (corr$RD)*corr$w
+corr$pw.est <- corr$theta.hat.wtd/mean(corr$w)
+
+theta.const <- thetaT.vec[i]-thetaP.vec[i]
+corr$pwb <- corr$pw.est - theta.const
+corr$bias <- corr$RD-theta.const
+plot(corr$pwb-corr$bias)
 ```
 

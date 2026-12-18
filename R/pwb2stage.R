@@ -101,7 +101,7 @@ pwb2stage <- function(N, theta0, theta1, nsims){
   # )
   all.theta.bar <- mean(RD)
   mc.error.bias <- sqrt(1/(nsims*(nsims-1)) * sum((RD-all.theta.bar)^2))
-  ests <- data.frame(type=c("Stopped early", "Not stopped early", "All (unweighted)", "All (precision-weighted)"),
+  ests <- data.frame(type=c("Conditional (early stopped)", "Conditional (Continued)", "Unconditional (all)", "Precision-weighted (all)"),
                      ntrials,
                      theta0,
                      theta1,
